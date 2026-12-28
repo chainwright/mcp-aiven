@@ -137,7 +137,7 @@ tools:
       Get service information. `project` must be a valid Aiven project name from `aiven_project_list`.
       If `state` is not `RUNNING`, report it to the user, following any service type specific notes below, otherwise stop. Do NOT call this tool again in a loop. Let the user decide when to re-check.
 
-      **Returns:** A `service` object; exact keys depend on `service_type` (Postgres example below). Not an exhaustive listing.
+      **Returns:** A `service` object; exact keys depend on `service_type` (Postgres example below). Not an exhaustive listing. Large arrays `acl`, `backups`, `topics` and `users` are returned as counts (`topics_count`, etc.), and `maintenance.updates` as `maintenance.updates_count`. For full lists, use the dedicated list tools (for example `aiven_kafka_topic_list` for topics).
 
       **Core:** `service_name`, `service_type`, `service_type_description`, `state`, `plan`, optional `plan_price_usd`, `cloud_name`, `cloud_description`, `tags`, `create_time`, `update_time`, `termination_protection`, sizing (`disk_space_mb`, `node_count`, node CPU/memory, `metadata` such as `pg_version`), `features`, `maintenance`, `service_notifications`, `tech_emails`, `project_vpc_id`, **`service_integrations`**, **`server_group`**, `cmk_id`, `group_list`, `is_cluster_plan`.
 

@@ -2,6 +2,9 @@ import type { ApiToolConfig } from '../types.js';
 
 const SERVICE_GET_TOOL_NAME = 'aiven_service_get';
 
+/** Large arrays that are replaced with a count, e.g. `topics` becomes `topics_count`. */
+const COUNTED_ARRAYS: readonly string[] = ['acl', 'backups', 'topics', 'users'];
+
 /**
  * Keys emitted first on `aiven_service_get` so MCP_MAX_TOOL_RESULT_CHARS trimming
  * keeps plan/state/connectivity metadata before large inline arrays.
@@ -55,6 +58,10 @@ const SERVICE_BULKY_LAST: readonly string[] = [
 const coreFirstSet = new Set(SERVICE_CORE_FIRST);
 const bulkyLastSet = new Set(SERVICE_BULKY_LAST);
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 export function reorderServiceFields(service: Record<string, unknown>): Record<string, unknown> {
   const ordered: Record<string, unknown> = {};
 
@@ -75,14 +82,30 @@ export function reorderServiceFields(service: Record<string, unknown>): Record<s
   return ordered;
 }
 
+/** Replace the large arrays with their lengths. `maintenance.updates` becomes `updates_count`. */
+export function countServiceArrays(service: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(service)) {
+    if (COUNTED_ARRAYS.includes(key) && Array.isArray(value)) {
+      out[`${key}_count`] = value.length;
+    } else if (key === 'maintenance' && isRecord(value) && Array.isArray(value['updates'])) {
+      const { updates, ...rest } = value;
+      out[key] = { ...rest, updates_count: (updates as unknown[]).length };
+    } else {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
 export function shapeServiceGetResponse(data: Record<string, unknown>): Record<string, unknown> {
   const service = data['service'];
-  if (service === null || typeof service !== 'object' || Array.isArray(service)) {
+  if (!isRecord(service)) {
     return data;
   }
   return {
     ...data,
-    service: reorderServiceFields(service as Record<string, unknown>),
+    service: reorderServiceFields(countServiceArrays(service)),
   };
 }
 
