@@ -40,7 +40,51 @@ describe('service-get-shape', () => {
       service: { acl: [1], state: 'RUNNING', plan: 'startup-2' },
     });
     const service = shaped['service'] as Record<string, unknown>;
-    expect(Object.keys(service)).toEqual(['state', 'plan', 'acl']);
+    expect(Object.keys(service)).toEqual(['state', 'plan', 'acl_count']);
+    expect(service['acl_count']).toBe(1);
+  });
+
+  it('returns counts for large arrays by default', () => {
+    const shaped = shapeServiceGetResponse({
+      service: {
+        state: 'RUNNING',
+        plan: 'business-4',
+        topics: [{ topic_name: 't1' }, { topic_name: 't2' }],
+        users: [{ username: 'avnadmin' }],
+        acl: [],
+        backups: [{ name: 'b1' }],
+        maintenance: { dow: 'monday', updates: [{ id: 'u1' }, { id: 'u2' }, { id: 'u3' }] },
+      },
+    });
+    const service = shaped['service'] as Record<string, unknown>;
+    expect(service['topics_count']).toBe(2);
+    expect(service['users_count']).toBe(1);
+    expect(service['acl_count']).toBe(0);
+    expect(service['backups_count']).toBe(1);
+    expect(service['topics']).toBeUndefined();
+    expect(service['maintenance']).toEqual({ dow: 'monday', updates_count: 3 });
+  });
+
+  it('returns full arrays for keys listed in include', () => {
+    const topics = [{ topic_name: 't1' }];
+    const shaped = shapeServiceGetResponse(
+      { service: { state: 'RUNNING', topics, users: [{ username: 'a' }] } },
+      { include: ['topics'] }
+    );
+    const service = shaped['service'] as Record<string, unknown>;
+    expect(service['topics']).toEqual(topics);
+    expect(service['topics_count']).toBeUndefined();
+    expect(service['users_count']).toBe(1);
+  });
+
+  it('returns the full maintenance object when include lists maintenance', () => {
+    const maintenance = { dow: 'monday', updates: [{ id: 'u1' }] };
+    const shaped = shapeServiceGetResponse(
+      { service: { state: 'RUNNING', maintenance } },
+      { include: ['maintenance'] }
+    );
+    const service = shaped['service'] as Record<string, unknown>;
+    expect(service['maintenance']).toEqual(maintenance);
   });
 
   it('serializes core fields at the start of JSON text', () => {

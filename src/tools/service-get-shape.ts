@@ -1,6 +1,19 @@
+import { z } from 'zod';
 import type { ApiToolConfig } from '../types.js';
 
 const SERVICE_GET_TOOL_NAME = 'aiven_service_get';
+
+/** Client-side input: which large arrays to return in full instead of as counts. */
+const INCLUDE_PARAM = 'include';
+
+/**
+ * Large arrays returned as `<key>_count` by default. Callers who need the full list pass
+ * them in `include`.
+ */
+const SUMMARIZED_ARRAYS: readonly string[] = ['acl', 'backups', 'topics', 'users'];
+
+/** Values accepted by `include`. `maintenance` returns the full object, including `updates`. */
+const INCLUDABLE = ['acl', 'backups', 'topics', 'users', 'maintenance'] as const;
 
 /**
  * Keys emitted first on `aiven_service_get` so MCP_MAX_TOOL_RESULT_CHARS trimming
@@ -55,6 +68,10 @@ const SERVICE_BULKY_LAST: readonly string[] = [
 const coreFirstSet = new Set(SERVICE_CORE_FIRST);
 const bulkyLastSet = new Set(SERVICE_BULKY_LAST);
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 export function reorderServiceFields(service: Record<string, unknown>): Record<string, unknown> {
   const ordered: Record<string, unknown> = {};
 
@@ -75,20 +92,79 @@ export function reorderServiceFields(service: Record<string, unknown>): Record<s
   return ordered;
 }
 
-export function shapeServiceGetResponse(data: Record<string, unknown>): Record<string, unknown> {
+/**
+ * Replace large arrays with their counts unless the caller asked for them in `include`.
+ * `maintenance.updates` is summarized inside the `maintenance` object.
+ */
+export function summarizeServiceArrays(
+  service: Record<string, unknown>,
+  include: ReadonlySet<string>
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(service)) {
+    if (SUMMARIZED_ARRAYS.includes(key) && Array.isArray(value) && !include.has(key)) {
+      out[`${key}_count`] = value.length;
+    } else if (
+      key === 'maintenance' &&
+      isRecord(value) &&
+      Array.isArray(value['updates']) &&
+      !include.has('maintenance')
+    ) {
+      const { updates, ...rest } = value;
+      out[key] = { ...rest, updates_count: (updates as unknown[]).length };
+    } else {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+function parseInclude(args: Record<string, unknown>): Set<string> {
+  const raw = args[INCLUDE_PARAM];
+  if (!Array.isArray(raw)) return new Set();
+  return new Set(raw.filter((item): item is string => typeof item === 'string'));
+}
+
+export function shapeServiceGetResponse(
+  data: Record<string, unknown>,
+  args: Record<string, unknown> = {}
+): Record<string, unknown> {
   const service = data['service'];
-  if (service === null || typeof service !== 'object' || Array.isArray(service)) {
+  if (!isRecord(service)) {
     return data;
   }
+  const summarized = summarizeServiceArrays(service, parseInclude(args));
   return {
     ...data,
-    service: reorderServiceFields(service as Record<string, unknown>),
+    service: reorderServiceFields(summarized),
   };
 }
 
+/** Add the `include` selector to the tool's input schema. */
+function extendServiceGetSchema(baseSchema: z.ZodType): z.ZodType {
+  if (!(baseSchema instanceof z.ZodObject)) return baseSchema;
+  return baseSchema
+    .extend({
+      [INCLUDE_PARAM]: z
+        .array(z.enum(INCLUDABLE))
+        .optional()
+        .describe(
+          'Large arrays to return in full. By default, acl, backups, topics and users are ' +
+            'returned as counts (for example topics_count), and maintenance.updates as ' +
+            'maintenance.updates_count. Pass e.g. ["topics"] to get the full list.'
+        ),
+    })
+    .passthrough();
+}
+
 export function serviceGetConfigOverrides(
-  toolName: string
-): Partial<Pick<ApiToolConfig, 'postProcess'>> {
+  toolName: string,
+  baseSchema: z.ZodType
+): Partial<Pick<ApiToolConfig, 'inputSchema' | 'postProcess' | 'clientOnlyParams'>> {
   if (toolName !== SERVICE_GET_TOOL_NAME) return {};
-  return { postProcess: shapeServiceGetResponse };
+  return {
+    inputSchema: extendServiceGetSchema(baseSchema),
+    postProcess: (data, args) => shapeServiceGetResponse(data, args),
+    clientOnlyParams: [INCLUDE_PARAM],
+  };
 }
